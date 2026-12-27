@@ -1,7 +1,7 @@
 {
-  "title": "Biodiversity inventories in Brazil: 2,850 species occurrences from 28 publications",
+  "title": "Biodiversity inventories in Brazil: 8,983 species occurrences from 48 publications",
   "upload_type": "dataset",
-  "description": "2,850 species occurrences from 322 sampling events, transcribed in Darwin Core terms from the species tables of 28 open-access Brazilian publications (1982-2020): 23 from Embrapa's open repositories and 5 master's dissertations (UFU, UFV, UFMG). Fish, birds, mammals, bats, frogs and reptiles, dung beetles, butterflies, moths, bees, trees and mangrove plants, from the Amazon, Cerrado, Caatinga, Pantanal, Atlantic Forest, Pampa and the coast, in 13 states. Two files joined on eventID: events (study, site, campaign, point, plot, habitat unit or stratum, with locality, printed and ISO date, printed coordinates, habitat, protocol, effort and fate of the material) and occurrences (scientific name as printed, qualifier, family, order, presence or absence, count or quantity, basis of record, page and table of origin). Names and coordinates are kept exactly as printed; an ISO eventDate is derived from the printed date where it is unambiguous (1,087 occurrences); there are no decimal coordinates yet. Each document was checked against GBIF before transcription and none had its records there. Each document was transcribed twice, independently, by AI agents, and every disagreement (3,199) was settled against the PDF; the distinct names were matched against the GBIF backbone as a check. A human reviewed the result before publication. Version 2.0.0 adds a round of 20 documents to the 8-document pilot (v1.0.0). Part of the Paper Rerun project (Open Tables).",
+  "description": "8,983 species occurrences from 839 sampling events, transcribed in Darwin Core terms from the species tables of 48 open-access Brazilian publications (1982-2025): 28 from Embrapa's open repositories and 20 from the repositories of 15 universities, almost all dissertations and theses. Fish, birds, mammals, bats, frogs and reptiles, insects, ticks, trees, herbs, aquatic and mangrove plants and seaweeds, from the Amazon, Cerrado, Caatinga, Pantanal, Atlantic Forest, Pampa and the coast, in 21 states and the Federal District. Two files joined on eventID: events (locality, printed and ISO date, coordinates, habitat, protocol, effort and fate of the material) and occurrences (scientific name as printed, qualifier, family, order, presence or absence, count or quantity, basis of record, page and table of origin). Names and coordinates are kept exactly as printed; ISO dates and decimal coordinates are derived from the printed ones where possible. The same survey is often printed in more than one table, and 2,301 rows repeat an observation that another row already holds: to add up counts, use only the rows with count_role = primary. Each document was checked against GBIF before transcription and none had the records of its survey there. Each document was transcribed twice, independently, by AI agents, and every disagreement was settled against the PDF; the distinct names were matched against the GBIF backbone as a check. A human reviewed the result before publication. The source publications are not redistributed and keep their own licences. Version 3.0.0 adds a third round of 20 documents and marks the repeats in all 48. Part of the Paper Rerun project (Open Tables).",
   "creators": [
     {
       "name": "Tessaro, Filipe"
@@ -23,7 +23,8 @@
     "AI agents",
     "Pampa",
     "coast",
-    "dissertations"
+    "dissertations",
+    "theses"
   ],
-  "version": "2.0.0"
+  "version": "3.0.0"
 }

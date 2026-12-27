@@ -7,7 +7,7 @@ API = "https://api.gbif.org/v1/"
 
 def get(path, params):
 	url = API + path + "?" + urllib.parse.urlencode(params, doseq=True)
-	with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "PaperRerun-OpenTables"}), timeout=60) as response:
+	with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "open-tables-reader/1.0"}), timeout=60) as response:
 		return url, json.loads(response.read().decode("utf-8"))
 
 

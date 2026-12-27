@@ -1,5 +1,5 @@
 # Adjudicated JSON = a transcription plus provenance fields (origin, decision_ids, adjudicated_on, origin_rule); without them every file must pass schema.json
-# Usage: python -I method/check_adjudicated.py E:/Ciencia/dados/biodiversidade
+# Usage: python -I method/check_adjudicated.py <folder with schema.json and adjudicated/>
 import json, glob, sys, site
 sys.path.append(site.getusersitepackages())
 from jsonschema import Draft202012Validator

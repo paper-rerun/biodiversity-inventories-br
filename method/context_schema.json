@@ -1,0 +1,77 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "biodiversidade-r2/context_schema.json",
+ "title": "Context audit of one document: place, date, method, effort and fate of the material per event or method, and the tables and text blocks that belong to it",
+ "version": "1.0",
+ "description": "One file per document, context/<doc_id>.json. contexts[] is written from the PDF alone, before looking at A or B. The adjudicator then fills event_ids and findings[], checking every event and every table of the adjudicated file. as_printed holds printed words only, at most 15, in the document's language; both as_printed and page are null when the document prints nothing for THIS context, even if it prints it for another one. Read the methods section and the caption before the abstract: the abstract alone is not enough for habitat, method or effort. Every table and text block that names a taxon of this study appears in belongs of one context, and museum specimens, interviews, chance sightings, 'não amostrado' and 'fora das parcelas' each get a context of their own.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["doc_id", "contexts", "findings"],
+ "properties": {
+  "doc_id": {"type": "string"},
+  "contexts": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["context_id", "what", "place", "date", "method", "effort", "material_fate", "belongs", "event_ids", "notes"],
+    "properties": {
+     "context_id": {"type": "string", "pattern": "^x[0-9]+$"},
+     "what": {"description": "In a few words of ours, which event or method this is ('transecto, área A', 'entrevistas com moradores').", "type": "string"},
+     "place": {"$ref": "#/$defs/printed"},
+     "date": {"$ref": "#/$defs/printed"},
+     "method": {"$ref": "#/$defs/printed"},
+     "effort": {"$ref": "#/$defs/printed"},
+     "material_fate": {"$ref": "#/$defs/printed"},
+     "belongs": {
+      "description": "Tables, figures and text blocks whose records belong to this context. A table shared by two contexts appears in both, with part saying which columns, lines or codes.",
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["label", "page", "part"],
+       "properties": {
+        "label": {"description": "Label as printed ('Tabela 3', 'Anexo I') or 'text'.", "type": "string"},
+        "page": {"type": "integer", "minimum": 1},
+        "part": {"description": "null for the whole table; else which part ('coluna Entrevista', 'as 12 árvores da descrição da área A').", "type": ["string", "null"]}
+       }
+      }
+     },
+     "event_ids": {"description": "Events of the adjudicated file this context covers. [] until the adjudicator fills it.", "type": "array", "items": {"type": "string", "pattern": "^e[0-9]+$"}},
+     "notes": {"type": ["string", "null"]}
+    }
+   }
+  },
+  "findings": {
+   "description": "Filled by the adjudicator: one entry per context field that A, B or both got wrong. [] when everything matched.",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["context_id", "field", "wrong_side", "records_affected", "fix"],
+    "properties": {
+     "context_id": {"type": "string", "pattern": "^x[0-9]+$"},
+     "field": {"type": "string", "enum": ["place", "date", "method", "effort", "material_fate", "belongs"]},
+     "wrong_side": {"description": "both = the shared error the diff cannot show.", "type": "string", "enum": ["A", "B", "both"]},
+     "records_affected": {"type": "integer", "minimum": 0},
+     "fix": {"description": "What changed in the adjudicated file.", "type": "string"}
+    }
+   }
+  }
+ },
+ "$defs": {
+  "printed": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["as_printed", "page"],
+   "properties": {
+    "as_printed": {"type": ["string", "null"]},
+    "page": {"type": ["integer", "null"], "minimum": 1}
+   },
+   "if": {"properties": {"as_printed": {"type": "string"}}},
+   "then": {"properties": {"page": {"type": "integer"}}},
+   "else": {"properties": {"page": {"type": "null"}}}
+  }
+ }
+}

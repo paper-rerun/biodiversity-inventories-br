@@ -10,12 +10,15 @@
 # - tables paired by (page, label) as before; columns paired by the (name, value) cells they share, then by header
 # - records paired inside each (table, page) group by event + verbatimScientificName, with row_index, column and
 #   printed value as tie-breakers. The name decides; a typo on one side still pairs (similarity >= 0.6)
-# - names, qualifiers, codes and printed values are compared exactly (spaces collapsed): the schema copies them as
-#   printed, so a lost accent or a dropped '.' is a real difference. Other text is compared loosely (norm)
+# - names, qualifiers, codes, symbols and printed values are compared character by character, spaces included: the schema
+#   copies them as printed, so a lost accent, a dropped '.' or a double space is a real difference. When that is all
+#   that differs the kind is accent_or_space, since a double space is easy to miss on the CSV. Other text is loose (norm)
 # - end_checklist is not compared, it is recomputed from the final records
 #
 # Usage: python compare.py [doc_id ...] [--out DIR]   (paths are relative to this file); python compare.py --check runs the asserts
 # Schema 2.0: a field where one side is the other cut short gets kind a_is_prefix or b_is_prefix (RODADA item 2)
+# Schema 2.1: rows of kind warning_total come from one side alone. They point to a column that was recorded although it is the
+# sum or the mean of other columns, has role total or derived_metric, or has a header that reads like one
 import csv
 import difflib
 import glob
@@ -34,7 +37,7 @@ B_DIR = os.path.join(ROOT, "B")
 EVENT_FIELDS = ["parent_event_id", "event_level", "event_label_as_printed", "verbatimLocality", "municipality", "stateProvince",
 	"country", "verbatimCoordinates", "verbatimCoordinateSystem", "decimalLatitude", "decimalLongitude", "geodeticDatum",
 	"verbatimElevation", "verbatimEventDate", "habitat", "samplingProtocol", "samplingEffort", "sampleSize_as_printed",
-	"recordedBy_as_printed", "material_fate", "material_fate_as_printed", "field_pages", "source_inconsistency"]
+	"recordedBy_as_printed", "material_fate", "material_fate_as_printed", "not_inherited", "field_pages", "source_inconsistency"]
 # caption_summary and skipped_reason are free text and are not compared
 TABLE_FIELDS = ["kind", "event_ids", "data_cells", "transcribed", "skipped_cells"]
 LABEL_FIELDS = ["row_identity", "column_axis", "presence_shown_as", "absence_shown_as", "symbols", "quantity_meaning",
@@ -42,14 +45,20 @@ LABEL_FIELDS = ["row_identity", "column_axis", "presence_shown_as", "absence_sho
 COLUMN_FIELDS = ["header_as_printed", "role", "event_id", "organismQuantityType_as_printed"]
 # record_id is a running number and notes is free text
 RECORD_FIELDS = ["event_id", "table_id", "column_id", "row_index", "position_in_cell", "event_detail_as_printed", "page",
-	"table_or_figure", "value_kind", "verbatimScientificName", "identificationQualifier", "name_in_full_as_printed",
+	"table_or_figure", "value_kind", "kingdom", "verbatimScientificName", "identificationQualifier", "name_in_full_as_printed",
 	"name_in_full_page", "name_status", "family_as_printed", "family_source", "order_as_printed", "order_source",
 	"higher_group_as_printed", "vernacularName", "occurrenceStatus", "individualCount", "organismQuantity",
 	"organismQuantityType", "value_as_printed", "printed_code", "record_origin", "cited_source_as_printed", "recording_method_as_printed", "voucher_as_printed", "threat_status_as_printed",
 	"threat_status_source_as_printed", "line_attributes", "source_inconsistency"]
 # Copied as printed, so compared character by character
 EXACT_FIELDS = {"verbatimScientificName", "identificationQualifier", "name_in_full_as_printed", "value_as_printed", "printed_code", "verbatimCoordinates",
-	"event_label_as_printed", "header_as_printed", "family_as_printed", "order_as_printed", "vernacularName"}
+	"event_label_as_printed", "header_as_printed", "family_as_printed", "order_as_printed", "vernacularName", "symbols"}
+# Lists where the order does not count
+UNORDERED_FIELDS = {"symbols", "not_inherited"}
+# A quantity column whose header reads like a sum, a mean or a relative value
+DERIVED_HEADER = re.compile(r"\b(total|soma|media|medio|anual|relativ[ao]|calculad[ao])\b")
+MIN_ROWS_FOR_SUM = 5
+MIN_SHARE_FOR_SUM = 0.9
 MIN_NAME_SIMILARITY = 0.6
 
 
@@ -65,9 +74,12 @@ def norm(text):
 
 
 def exact(text):
-	if text is None:
+	if text in (None, [], {}):
 		return ""
-	return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(text))).strip()
+	if isinstance(text, (dict, list)):
+		text = json.dumps(text, sort_keys=True, ensure_ascii=False)
+	# Only the Unicode form and the no-break space are evened out, neither shows on the page
+	return unicodedata.normalize("NFC", str(text)).replace("\u00a0", " ").strip()
 
 
 def norm_label(text):
@@ -88,6 +100,8 @@ def number_tokens(text):
 def field_differs(field, value_a, value_b):
 	if isinstance(value_a, (int, float)) or isinstance(value_b, (int, float)):
 		return value_a != value_b
+	if field.split(".")[-1] in UNORDERED_FIELDS:
+		value_a, value_b = [sorted(value or [], key=lambda each: json.dumps(each, sort_keys=True)) for value in (value_a, value_b)]
 	if field.split(".")[-1] in EXACT_FIELDS:
 		return exact(value_a) != exact(value_b)
 	return norm(value_a) != norm(value_b)
@@ -96,10 +110,12 @@ def field_differs(field, value_a, value_b):
 def kind_of(field, value_a, value_b):
 	if field in ("value_as_printed", "individualCount", "organismQuantity"):
 		return "value_mismatch"
-	if field == "verbatimScientificName":
-		return "name_mismatch"
 	if value_a in (None, "", []) or value_b in (None, "", []):
 		return "null_vs_text"
+	if norm(value_a) == norm(value_b):
+		return "accent_or_space"
+	if field == "verbatimScientificName":
+		return "name_mismatch"
 	# One side cut short: a header or quantity type that stops in the middle (schema 2.0, rule 16)
 	if isinstance(value_a, str) and isinstance(value_b, str):
 		text_a, text_b = norm(value_a), norm(value_b)
@@ -268,6 +284,65 @@ def pair_records(records_a, records_b):
 	return sorted(pairs, key=lambda p: p[1]), only_a, only_b
 
 
+def number_of(record):
+	return record.get("individualCount") if record.get("individualCount") is not None else record.get("organismQuantity")
+
+
+def sum_or_mean_of(target, columns, rows, step):
+	# Looks for a group of other columns whose sum or mean gives the target: all of them, any run side by side, any pair.
+	# Returns (group, "sum" or "mean", rows that match, rows tested) or None
+	others = [column for column in columns if column != target]
+	groups = [others] + [others[start:end] for start in range(len(others)) for end in range(start + 2, len(others) + 1)]
+	groups += [[first, second] for index, first in enumerate(others) for second in others[index + 1:]]
+	for group in groups:
+		if len(group) < 2:
+			continue
+		tested = [row for row in rows if target in row or any(column in row for column in group)]
+		# With one part alone the total equals that part, which proves nothing
+		if sum(1 for row in tested if sum(1 for column in group if row.get(column)) >= 2) < 3 or len(tested) < MIN_ROWS_FOR_SUM:
+			continue
+		for name, divisor in (("sum", 1), ("mean", len(group))):
+			tolerance = 1e-6 if step == 1 else step * max(1.0, (len(group) + 1) / 2) * 1.01
+			matching = sum(1 for row in tested if abs(row.get(target, 0) - sum(row.get(column, 0) for column in group) / divisor) <= tolerance)
+			if matching >= MIN_SHARE_FOR_SUM * len(tested):
+				return group, name, matching, len(tested)
+	return None
+
+
+def total_warnings(doc_id, side, tables, records):
+	# Total columns and derived metrics never become records (rules 9 and 21)
+	rows = []
+	for table in tables:
+		columns = {column["column_id"]: column for column in table.get("columns") or []}
+		lines, recorded, step = {}, {}, 1.0
+		for record in records:
+			column_id = record.get("column_id")
+			if record.get("table_id") != table["table_id"] or column_id not in columns:
+				continue
+			recorded[column_id] = recorded.get(column_id, 0) + 1
+			if number_of(record) is not None:
+				lines.setdefault(record["row_index"], {})[column_id] = number_of(record)
+				decimals = re.search(r"[.,](\d{1,2})$", record.get("value_as_printed") or "")
+				step = min(step, 10.0 ** -len(decimals.group(1))) if decimals else step
+		numeric = [column_id for column_id in columns if any(column_id in line for line in lines.values())]
+		for column_id in recorded:
+			column, reason = columns[column_id], None
+			if column["role"] in ("total", "derived_metric"):
+				reason = "role is %s" % column["role"]
+			elif column_id in numeric:
+				found = sum_or_mean_of(column_id, numeric, list(lines.values()), step)
+				if found:
+					reason = "%s of %s in %d of %d rows" % (found[1], " + ".join(found[0]), found[2], found[3])
+				elif DERIVED_HEADER.search(norm(column["header_as_printed"])):
+					reason = "header reads like a total or a derived value"
+			if reason:
+				text = "%s '%s', %d records: %s" % (column_id, column["header_as_printed"], recorded[column_id], reason)
+				rows.append(row(doc_id, table["page"], table["label"], "warning_total", "columns.%s.role" % column_id,
+					table["table_id"] if side == "A" else "", table["table_id"] if side == "B" else "",
+					value_a=text if side == "A" else "", value_b=text if side == "B" else ""))
+	return rows
+
+
 HEADER = ["diff_id", "doc_id", "page", "table_or_figure", "kind", "field", "a_index", "b_index",
 	"name_a", "name_b", "event_a", "event_b", "a_value", "b_value", "value_as_printed_a", "value_as_printed_b", "match_score"]
 
@@ -290,7 +365,12 @@ def compare_document(name):
 		data_b = json.load(handle)
 	events_a, tables_a, records_a = data_a["events"], data_a["tables"], data_a["records"]
 	events_b, tables_b, records_b = data_b["events"], data_b["tables"], data_b["records"]
-	rows = []
+	# 2.0 files wrote the page of sampleSize_as_printed under 'sampleSize'
+	for event in events_a + events_b:
+		if "sampleSize" in event["field_pages"]:
+			event["field_pages"]["sampleSize_as_printed"] = event["field_pages"].pop("sampleSize")
+	# Before the ids of B are rewritten, so the warnings carry each side's own ids
+	rows = total_warnings(doc_id, "A", tables_a, records_a) + total_warnings(doc_id, "B", tables_b, records_b)
 	# Events first, B ids rewritten to the paired A ids
 	new_event_for_b = pair_events(events_a, events_b)
 	original_b_ids = {new_event_for_b.get(event["event_id"], event["event_id"] + "?B"): event["event_id"] for event in events_b}
@@ -341,6 +421,11 @@ def main(doc_ids, out_dir=HERE):
 		rows, count_a, count_b, count_pairs = compare_document(name)
 		out_rows += rows
 		print("%s: A records %d, B records %d, matched pairs %d, diff rows %d" % (name[:-5], count_a, count_b, count_pairs, len(rows)))
+		# These three go to adjudication_summary of the adjudicated file
+		print("  adjudication_summary: " + json.dumps({"pairs": count_pairs, "a_only_records": count_a - count_pairs, "b_only_records": count_b - count_pairs}))
+		for each_row in rows:
+			if each_row[3] == "warning_total":
+				print("  WARNING %s p%s %s: %s" % ("A" if each_row[5] else "B", each_row[1], each_row[2], each_row[11] or each_row[12]))
 	with open(out_path, "w", encoding="utf-8", newline="") as handle:
 		writer = csv.writer(handle)
 		writer.writerow(HEADER)
@@ -353,7 +438,12 @@ def self_check():
 	assert norm("Área I") == "area i" and norm_label("FIG. 1") == norm_label("Figura 1")
 	# Names are exact: a lost accent or a dropped period is a difference; other text is loose
 	assert field_differs("verbatimScientificName", "Myracrodruon urundeuva Allemão", "Myracrodruon urundeuva Allemao")
-	assert not field_differs("verbatimScientificName", "Croton  sp.", "Croton sp.")
+	# So is a double space or an accent in a symbol, and the CSV says that this is all that differs
+	assert field_differs("verbatimScientificName", "Anadenanthera  colubrina", "Anadenanthera colubrina")
+	assert kind_of("verbatimScientificName", "Anadenanthera  colubrina", "Anadenanthera colubrina") == "accent_or_space"
+	symbols_a, symbols_b = [{"symbol": "SF", "meaning_as_printed": "superfrequênte"}], [{"symbol": "SF", "meaning_as_printed": "superfrequente"}]
+	assert field_differs("table_level_labels.symbols", symbols_a, symbols_b) and not field_differs("table_level_labels.symbols", [], None)
+	assert not field_differs("not_inherited", ["habitat", "country"], ["country", "habitat"])
 	assert not field_differs("habitat", "Caatinga.", "caatinga")
 	assert field_differs("individualCount", 15, 16) and not field_differs("field_pages", {"a": 1, "b": 2}, {"b": 2, "a": 1})
 	# Events numbered in another order pair by label, and B records take the A ids
@@ -388,6 +478,14 @@ def self_check():
 	assert kind_of("organismQuantityType", "FREQUÊNCIA CORRIGIDA", "FREQUÊNCIA CORRIGIDA DAS ESPÉCIES") == "a_is_prefix"
 	assert kind_of("columns.c3.header_as_printed", "Estação / A / 1", "Estação / A") == "b_is_prefix"
 	assert kind_of("organismQuantityType", "Frequência %", "número de capturas") == "wording"
+	# A total column recorded as an event column is caught, two plain count columns are not
+	columns = [{"column_id": "c%d" % number, "header_as_printed": header, "role": "event_count"} for number, header in ((2, "Seca"), (3, "Chuva"), (4, "N"))]
+	table = {"table_id": "k1", "page": 1, "label": "Tabela 1", "columns": columns}
+	lines = [(1, 3, 4), (2, 2, 4), (5, 1, 6), (0, 4, 4), (7, 2, 9)]
+	records = [{"table_id": "k1", "column_id": "c%d" % (number + 2), "row_index": index, "individualCount": value, "value_as_printed": str(value)}
+		for index, line in enumerate(lines, 1) for number, value in enumerate(line)]
+	assert [each[4] for each in total_warnings("d", "B", [table], records)] == ["columns.c4.role"]
+	assert total_warnings("d", "A", [table], [record for record in records if record["column_id"] != "c4"]) == []
 
 
 if __name__ == "__main__":

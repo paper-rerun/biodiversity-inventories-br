@@ -1,6 +1,6 @@
 # Check, not data: match every distinct printed name of occurrence.csv against the GBIF backbone and write qa/name_match.csv
-# The dataset is not touched. One request at a time, with a pause, so the run stays light
-# Usage: python -X utf8 method/name_match.py   (paths are relative to the biodiversidade-piloto folder)
+# The kingdom sent as a hint is the one on each record (schema 2.1). The dataset is not touched. One request at a time, with a pause, so the run stays light
+# Usage: python -X utf8 method/name_match.py   (paths are relative to the round folder)
 import csv
 import json
 import os
@@ -12,14 +12,7 @@ from collections import Counter, defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MATCH_URL = "https://api.gbif.org/v1/species/match?"
-PAUSE_SECONDS = 0.3
-# Kingdom hint per document, so a plant genus does not match an animal homonym
-PLANT_DOCUMENTS = {"calixto2014-fitossociologia-caatinga-petrolina-pe", "sandel2000-floristica-tapajos-km69-pa",
-	"vieira2002-fitossociologia-machadinho-ro", "tourinho1998-manguezal-braganca-pa", "pereira2012-caatinga-fazenda-tamandua-pb"}
-# Bees and plants in one document: the plants are Tabela 5 and the 12 trees of the site descriptions (text)
-# silva2009b: the 6 palms of the p15 text
-PLANT_TABLES = {("lopes2010-abelhas-plantas-apicolas-teresina-pi", "Tabela 5"), ("lopes2010-abelhas-plantas-apicolas-teresina-pi", "text"),
-	("silva2009b-mamiferos-aves-iracema-am", "text")}
+PAUSE_SECONDS = 1.0
 # A match that stops at one of these ranks found nothing in that kingdom: the other kingdom is tried (rego2008 names
 # bees and the plants they nest in, in one text block)
 NOTHING_FOUND_RANKS = {"KINGDOM", "PHYLUM", "CLASS", ""}
@@ -27,15 +20,19 @@ NOTHING_FOUND_RANKS = {"KINGDOM", "PHYLUM", "CLASS", ""}
 OPEN_QUALIFIERS = ("sp.", "spp.", "sp ", "aff.", "cf.", "gr.")
 
 
-def KingdomOf(doc_id, table_or_figure=""):
-	return "Plantae" if doc_id in PLANT_DOCUMENTS or (doc_id, table_or_figure) in PLANT_TABLES else "Animalia"
-
-
 def MatchName(name, kingdom):
-	query = urllib.parse.urlencode({"name": name, "kingdom": kingdom, "verbose": "false"})
-	request = urllib.request.Request(MATCH_URL + query, headers={"User-Agent": "open-tables-pilot (name check)"})
-	with urllib.request.urlopen(request, timeout=30) as response:
-		return json.load(response)
+	# A record with no kingdom goes without the hint
+	query = urllib.parse.urlencode({"name": name, "verbose": "false", **({"kingdom": kingdom} if kingdom else {})})
+	request = urllib.request.Request(MATCH_URL + query, headers={"User-Agent": "open-tables-reader/1.0"})
+	# A dropped connection is tried again after a pause; an HTTP refusal (4xx) is not
+	for attempt in range(4):
+		try:
+			with urllib.request.urlopen(request, timeout=30) as response:
+				return json.load(response)
+		except OSError as error:
+			if attempt == 3 or 400 <= getattr(error, "code", 500) < 500:
+				raise
+			time.sleep(10)
 
 
 def QueryName(name):
@@ -62,7 +59,7 @@ def main():
 		# An empty name cell (illegible, or no name printed) has nothing to match
 		if not row["scientificName"]:
 			continue
-		entry = names[(row["scientificName"], KingdomOf(row["doc_id"], row["table_or_figure"]))]
+		entry = names[(row["scientificName"], row["kingdom"])]
 		entry["docs"].add(row["doc_id"])
 		entry["records"] += 1
 		entry["qualifier"] = entry["qualifier"] or row["identificationQualifier"]
@@ -71,7 +68,7 @@ def main():
 		kingdom = kingdom_hint
 		match = MatchName(QueryName(name), kingdom)
 		time.sleep(PAUSE_SECONDS)
-		if match.get("rank", "") in NOTHING_FOUND_RANKS:
+		if kingdom in ("Animalia", "Plantae") and match.get("rank", "") in NOTHING_FOUND_RANKS:
 			other_kingdom = "Animalia" if kingdom == "Plantae" else "Plantae"
 			retry = MatchName(QueryName(name), other_kingdom)
 			time.sleep(PAUSE_SECONDS)
@@ -110,8 +107,6 @@ def main():
 	assert ResultClass("EXACT", "", "Rhea americana") == "exact"
 	assert ResultClass("EXACT", "", "Augochlora sp. 1") == "higherrank_open_name"
 	assert QueryName("Ataenius sp.1") == "Ataenius" and QueryName("Megachile sp. 2") == "Megachile" and QueryName("Rhea americana") == "Rhea americana"
-	assert KingdomOf("lopes2010-abelhas-plantas-apicolas-teresina-pi", "Tabela 5") == "Plantae"
-	assert KingdomOf("lopes2010-abelhas-plantas-apicolas-teresina-pi", "Tabela 1") == "Animalia"
 
 
 if __name__ == "__main__":
